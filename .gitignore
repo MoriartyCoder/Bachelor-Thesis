@@ -3,5 +3,6 @@ data
 output
 .vscode
 .venv
+.hypothesis
 **/__pycache__
 .ipynb_checkpoints
