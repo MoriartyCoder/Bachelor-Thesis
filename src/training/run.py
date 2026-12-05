@@ -292,7 +292,7 @@ def _run(cfg: dict, cfg_path: Path, run_dir: Path, output_root: Path, timestamp:
         val_args = {"model": str(best), **test_val_args(cfg, data_yaml, run_dir, train_args["device"], dry_run)}
         logger.debug(f"Test validator args: {val_args}")
         with step("Test evaluation"):
-            clean = evaluate_test(best, val_args, split_records["test"], test_set, run_dir / "test_metrics.json")
+            clean = evaluate_test(best, val_args, split_records["test"], test_set, run_dir / "test" / "test_metrics.json")
         if run_cfg["robustness_suite"] is not None:
             with step("Robustness evaluation"):
                 evaluate_robustness(best, val_args, split_records["test"], test_set, run_cfg["robustness_suite"],
