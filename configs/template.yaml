@@ -59,16 +59,17 @@ datasets:
 #   all             -> every frame
 # -----------------------------------------------------------------------------
 sampling:
-  train: {method: stride_fraction, stride: 5, fraction: 1.0}
-  val:   {method: stride_fraction, stride: 5, fraction: 1.0}
+  train: {method: stride_fraction, stride: 20, fraction: 1.0}
+  val:   {method: stride_fraction, stride: 20, fraction: 1.0}
   test:  {method: stride_fraction, stride: 5, fraction: 1.0}   # only used by --freeze-test (frozen test set)
 
 # -----------------------------------------------------------------------------
 # Model
 # -----------------------------------------------------------------------------
 model:
-  weights: yolo26n.pt   # pretrained: yolo26{n,s,m,l,x}.pt / yolo11n.pt ... (downloaded to weights/pretrained/)
-                        # from scratch: yolo26n.yaml; or a path to an own .pt
+  weights: yolov8m.pt   # pretrained models: yolov8{n,s,m,l,x}.pt / yolo11n.pt / yolo26n.pt ... (downloaded to weights/pretrained/)
+                        # from scratch: yolov8m.yaml or yolo26n.yaml ...
+                        # trained model: a path to an own .pt
   imgsz: 640            # training/eval image size (frames are 640x512)
 
 # -----------------------------------------------------------------------------
@@ -78,22 +79,35 @@ model:
 #     close_mosaic, ...): they are ALWAYS off; use the `augmentation:` section.
 #   - model, data, imgsz, project, name, exist_ok, save_period, seed, deterministic:
 #     set from the sections above.
+#   - optimizer: auto and batch: -1 / fractions (AutoBatch): their result depends on the data size
+#     or the GPU, so runs would not be comparable. Optimizer and batch must be fixed.
 # -----------------------------------------------------------------------------
 train:
-  epochs: 100
-  batch: 16             # int, or -1 = AutoBatch (fit to GPU memory)
+  epochs: 50
+  batch: 16             # fixed int >= 1 (gradients are accumulated to nbs = 64 images per step);
+                        # yolov8m at 640 px with amp needs roughly 8-10 GB GPU memory at 16. If it runs
+                        # out of memory, lower it, and then use the same value for every run.
   device: auto          # auto -> first NVIDIA GPU (0) if CUDA available, else cpu; or 0 / "cpu"
   amp: true             # mixed precision on GPU
   workers: 8            # dataloader worker processes
   cache: false          # false / ram / disk
-  optimizer: auto       # SGD, AdamW, Adam, ... or auto
-  lr0: 0.01
-  lrf: 0.01
-  momentum: 0.937
+  optimizer: SGD        # fixed for every run (SGD + Nesterov); `auto` is rejected
+  # lr0 ... warmup_epochs: Ultralytics defaults, the values YOLOv8 was trained with
+  lr0: 0.01             # initial learning rate (after warmup)
+  lrf: 0.01             # final learning rate = lr0 * lrf
+  momentum: 0.937       # SGD momentum
   weight_decay: 0.0005
   warmup_epochs: 3.0
   cos_lr: false
   patience: 50          # early stopping after N epochs without val improvement
+  # loss gains (Ultralytics defaults for YOLOv8, pinned so every run documents them):
+  # YOLOv8 loss = box * CIoU + cls * BCE + dfl * DFL (Distribution Focal Loss: each box side is predicted
+  # as a distribution over 16 bins, reg_max 16); one head, positives from the Task-Aligned Assigner.
+  # Inference with NMS, Ultralytics val defaults (also used for the test evaluation):
+  # IoU 0.7, conf 0.001, max_det 300.
+  box: 7.5
+  cls: 0.5
+  dfl: 1.5
   plots: true
 
 # -----------------------------------------------------------------------------
@@ -102,7 +116,7 @@ train:
 # Four sections, each only accepts the names of its registry:
 #   sota        src/augmentations/sota.py        ACB, PGDAA (copy-paste of training targets)
 #   default     src/augmentations/default.py     generic Albumentations transforms
-#   edge_cases  src/augmentations/edge_cases.py  difficult detection cases (list still empty)
+#   edge_cases  src/augmentations/edge_cases.py  difficult detection cases: zoom_out (tiny targets), occlusion
 #   ir          src/augmentations/ir.py          IR camera effects
 # order:   sequence of the sections; each section exactly once. Default: scene first
 #          (copy-paste), camera last (IR).
@@ -145,6 +159,17 @@ train:
 #   Shape ops of the targets: target_ops (default DEFAULT_TARGET_OPS in sota.py).
 #   ACB and PGDAA should not both be on: PGDAA replaces the image that ACB pasted into.
 #
+# Edge cases (src/augmentations/edge_cases.py):
+#   zoom_out:  SSD zoom-out (Liu et al. 2016): frame placed at a random spot on a canvas r ~ U[1, max_ratio]
+#              times its side, filled with `fill` (default: mean grey value of the training data), resized
+#              back to the frame size. All targets shrink by 1/r (more tiny targets). SSD: max_ratio 4;
+#              here 2, because our targets are already small (median sqrt(w*h) = 18 px -> 9 px at r = 2).
+#   occlusion: object-aware Random Erasing (Zhong et al. 2020, ORE) = Albumentations ConstrainedCoarseDropout:
+#              num_holes_range holes INSIDE every box, hole size as a fraction of the box (hole_height_range,
+#              hole_width_range; [0.2, 0.6] -> 4-36 % of the box area, ORE: 2-40 %). fill: random_uniform =
+#              one random grey value per hole (an occluder of uniform temperature); ORE fills every pixel
+#              randomly (fill: random). A box with less than bbox.min_visibility visible is dropped.
+#
 # IR effects (src/augmentations/ir.py), listed in the physical chain
 # optics/motion -> sensor pattern -> temporal noise -> defect pixels:
 #   optical_blur / motion_blur: anisotropic Gaussian PSF (blurring_with_psf: sigma_0, rho = sigma_1/sigma_0,
@@ -168,9 +193,9 @@ augmentation:
   sota:
     enabled: true
     pipeline:
-      - {name: ACB, enabled: false, p: 1.0, params: {max_area_ratio: 0.0015, num_targets: 1, num_ops: 2, magnitude: 5, context: 1.0, min_context_px: 8, fusion: paper, fixed: true}}
+      - {name: ACB, enabled: true, p: 0.5, params: {max_area_ratio: 0.0015, num_targets: 1, num_ops: 2, magnitude: 5, context: 1.0, min_context_px: 8, fusion: paper, fixed: true}}
       - name: PGDAA
-        enabled: false
+        enabled: true
         p: 0.5
         params: {num_targets: 1, subfigure_split: true, crop_scale: [0.5, 1.0], max_area_ratio: 0.0015, area_jitter: 0.1,
                  scr_perception: true, scr_percentiles: [20, 80], d: 20, gaussian_sigma: 1.0,
@@ -180,35 +205,35 @@ augmentation:
     enabled: true
     pipeline:
       # --- geometric ---
-      - {name: HorizontalFlip, enabled: true,  p: 0.5}
-      - {name: VerticalFlip,   enabled: false, p: 0.5}
-      - {name: Affine,         enabled: false, p: 0.5, params: {scale: [0.8, 1.2], translate_percent: [-0.1, 0.1], rotate: [-10, 10]}}
+      - {name: HorizontalFlip, enabled: true, p: 0.5}
+      - {name: Affine,         enabled: true, p: 0.5, params: {scale: [0.8, 1.2], translate_percent: [-0.1, 0.1], rotate: [-10, 10]}}
       # --- photometric ---
-      - {name: RandomBrightnessContrast, enabled: false, p: 0.5, params: {brightness_limit: 0.15, contrast_limit: 0.2}}
-      - {name: GaussNoise,     enabled: false, p: 0.5, params: {std_range: [0.01, 0.05]}}
-      - {name: GaussianBlur,   enabled: false, p: 0.3, params: {blur_limit: [3, 5]}}
-      - {name: CLAHE,          enabled: false, p: 0.3, params: {clip_limit: 2.0, tile_grid_size: [8, 8]}}
-      - {name: histogram_shift,       enabled: false, p: 0.3, params: {delta_limit: 30}}
-      - {name: histogram_compression, enabled: false, p: 0.3, params: {gamma_min: 0.3, gamma_max: 0.9}}
+      - {name: RandomBrightnessContrast, enabled: true, p: 0.5, params: {brightness_limit: 0.15, contrast_limit: 0.2}}
+      - {name: CLAHE,          enabled: true, p: 0.3, params: {clip_limit: 2.0, tile_grid_size: [8, 8]}}
+      - {name: histogram_shift,       enabled: true, p: 0.3, params: {delta_limit: 30}}
+      - {name: histogram_compression, enabled: true, p: 0.3, params: {gamma_min: 0.3, gamma_max: 0.9}}
 
   edge_cases:
     enabled: true
-    pipeline: []          # list still to be decided
+    pipeline:
+      - {name: zoom_out,  enabled: true, p: 0.15, params: {max_ratio: 2.0}}
+      - {name: occlusion, enabled: true, p: 0.15, params: {num_holes_range: [1, 1], hole_height_range: [0.2, 0.6],
+                                                          hole_width_range: [0.2, 0.6], fill: random_uniform}}
 
   ir:
     enabled: true
     pipeline:
       - one_of:           # only optical OR motion blur
-          enabled: false
+          enabled: true
           p: 0.2
           pipeline:
-            - {name: optical_blur, p: 1.0, params: {sigma_0: 1.2, rho: 1.0}}
-            - {name: motion_blur,  p: 1.0, params: {sigma_0: 2.0, rho: 0.15, theta: 0.0}}
+            - {name: optical_blur, p: 0.5, params: {sigma_0: 1.2, rho: 1.0}}
+            - {name: motion_blur,  p: 0.5, params: {sigma_0: 2.0, rho: 0.15, theta: 0.0}}
       - one_of:           # only FPN OR stripe noise
-          enabled: false
+          enabled: true
           p: 0.3
           pipeline:
-            - {name: fpn,          p: 1.0, params: {sigma_gain: 0.02, sigma_offset: 3.0, mode: pixel}}
+            - {name: fpn,          p: 1.0, params: {sigma_gain: 0.02, sigma_offset: 3.0, mode: column}}
             - {name: stripe_noise, p: 1.0, params: {sigma_offset: 3.0}}
-      - {name: netd,            enabled: false, p: 0.3, params: {sigma: 0.0159}}
-      - {name: salt_and_pepper, enabled: false, p: 0.2, params: {p: 0.005, q: 0.005}}
+      - {name: netd,            enabled: true, p: 0.3, params: {sigma: 0.0159}}
+      - {name: salt_and_pepper, enabled: true, p: 0.2, params: {p: 0.005, q: 0.005}}

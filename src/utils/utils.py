@@ -11,10 +11,21 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from log_setup import get_logger
 
-def auto_device() -> str:
-    """Pick ``cuda`` when available, else ``cpu``. Single source of truth."""
-    return "cuda" if torch.cuda.is_available() else "cpu"
+logger = get_logger(__name__)
+
+
+def resolve_device(device):
+    """'auto' (or None) -> 0 (first NVIDIA GPU) if CUDA is available, else 'cpu'. Other values pass through.
+
+    The only device selection in the code base.
+    """
+    if device in (None, "auto"):
+        resolved = 0 if torch.cuda.is_available() else "cpu"
+        logger.debug(f"device 'auto' -> {resolved!r}")
+        return resolved
+    return device
 
 
 def seed_everything(seed: int, deterministic: bool) -> None:
