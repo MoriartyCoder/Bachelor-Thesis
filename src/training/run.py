@@ -138,6 +138,7 @@ def run(cfg_path: str | Path | None, dry_run: bool = False, resume_dir: str | Pa
         for f in (resume_ckpt, cfg_path, run_dir / "data.yaml"):
             if not f.exists():
                 raise FileNotFoundError(f"Cannot resume {run_dir}: {f.name} not found.")
+            
         output_root, timestamp = run_dir.parent, run_dir.name
         cfg = config.load_run_config(cfg_path)
     else:
@@ -146,6 +147,7 @@ def run(cfg_path: str | Path | None, dry_run: bool = False, resume_dir: str | Pa
         if cfg["run"]["test_after_training"] and not Path(cfg["run"]["test_set"]).exists():
             raise NoDataError(f"Frozen test set {cfg['run']['test_set']} not found. Create it once with "
                               "`python src/main.py -c configs/template.yaml --freeze-test`.")
+        
         timestamp = f"{datetime.now():%Y%m%d-%H%M%S}_{run_folder_label(cfg_path)}"
         output_root = config.OUTPUT_DIR / "dryrun" if dry_run else Path(cfg["run"]["output_root"])
         run_dir = output_root / timestamp
@@ -174,6 +176,7 @@ def _check_same_frames(split_records: dict, run_dir: Path) -> None:
         txt = run_dir / "manifests" / f"{split}.txt"
         if not txt.exists():
             raise FileNotFoundError(f"Cannot resume: {txt} not found.")
+        
         saved = txt.read_text(encoding="utf-8").split()
         if saved != [r.img_path for r in records]:
             raise ValueError(f"Cannot resume: the {split} frames differ from the original run ({len(saved)} saved, "
@@ -286,7 +289,7 @@ def _run(cfg: dict, cfg_path: Path, run_dir: Path, output_root: Path, timestamp:
         val_args = {"model": str(best), **test_val_args(cfg, data_yaml, run_dir, train_args["device"], dry_run)}
         logger.debug(f"Test validator args: {val_args}")
         with step("Test evaluation"):
-            clean = evaluate_test(best, val_args, split_records["test"], test_set, run_dir / "test_metrics.json")
+            clean = evaluate_test(best, val_args, split_records["test"], test_set, run_dir / "test" / "test_metrics.json")
         if run_cfg["robustness_suite"] is not None:
             with step("Robustness evaluation"):
                 evaluate_robustness(best, val_args, split_records["test"], test_set, run_cfg["robustness_suite"],
