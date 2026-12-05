@@ -1,6 +1,6 @@
-"""Section "sota" of the augmentation config: state-of-the-art copy-paste augmentations.
+"""Section "sota" of the augmentation config: state-of-the-art augmentations from the literature.
 
-* ACB (Tong et al. 2024), described below.
+* ACB (Tong et al. 2024), copy-paste, described below.
 * PGDAA (PGDA adapted; Wang, Li, Huang, Wu, Jie, Tao: "Prior-Guided Data Augmentation for Infrared
   Small Target Detection", IEEE JSTARS 15 (2022) 10027-10040, Sec. III, Algorithm 1), described
   further below. Its target library is built by data_handler/target_library.py.
@@ -8,7 +8,8 @@
 PGDAA, paper -> implementation:
 
 * T (every training target, cut by its pixel mask) -> the target library: pseudo masks from local
-  contrast, all datasets, no tag filter. Missing: targets too faint to segment.
+  contrast, all datasets, no tag filter. Missing: targets too faint to segment or whose mask is split
+  into several blobs.
 * A (Eq. 1, area ratios < 0.15 %) -> box area / frame area of the run's training boxes below
   `max_area_ratio`. The pasted target is scaled so that its BOX has the drawn ratio (box against box;
   Eq. 1 counts target pixels, which only the library subset has).
@@ -452,6 +453,7 @@ class ACB(A.DualTransform):
             raise ValueError(f"ACB: num_targets must be n or [min, max] with 0 <= min <= max, got {num_targets}")
         if not isinstance(fixed, bool):
             raise ValueError(f"ACB: fixed must be true or false, got {fixed!r}")
+        
         unknown = [o for o in ops if o not in OPS]
         if unknown:
             raise ValueError(f"ACB: unknown ops {unknown}. Available: {sorted(OPS)}")
@@ -459,7 +461,6 @@ class ACB(A.DualTransform):
             raise ValueError(f"ACB: fusion must be one of {FUSIONS}, got '{fusion}'")
         if num_ops < 0 or magnitude < 0 or context < 0 or min_context_px < 0 or max_tries < 1:
             raise ValueError("ACB: num_ops, magnitude, context, min_context_px must be >= 0 and max_tries >= 1")
-
         if max_area_ratio is not None and max_area_ratio <= 0:
             raise ValueError(f"ACB: max_area_ratio must be > 0 or None, got {max_area_ratio}")
 
@@ -566,6 +567,7 @@ class ACB(A.DualTransform):
                         **params: Any) -> np.ndarray:
         if len(new_bboxes) == 0:
             return bboxes
+        
         # Rows: 4 coordinates, extra input columns (if any), then one encoded column per label field.
         # An empty input has no label columns yet, so its width says nothing about them.
         n_labels = len(new_label_codes)
@@ -639,6 +641,15 @@ def gaussian_paste(image: np.ndarray, gray: np.ndarray, mask: np.ndarray, x: int
     out[y:y + h, x:x + w] = fuse(out[y:y + h, x:x + w], gray, gaussian_weights(mask, sigma))
     bx, by, bw, bh = (float(v) for v in box)
     return out, (x + bx, y + by, bw, bh)
+
+
+###################################################################################################################
+###################################################################################################################
+###################################################################################################################
+###################################################################################################################
+###################################################################################################################
+###################################################################################################################
+###################################################################################################################
 
 
 # ---------------------------------------------------------------------------
@@ -756,6 +767,7 @@ class PGDAA(A.DualTransform):
             lib = load_library(library_dir)
         except FileNotFoundError as e:
             raise FileNotFoundError(f"PGDAA needs the target library: {e}") from None
+        
         scr = lib.scr.to_numpy(dtype=np.float64)
         s_lo, s_hi = np.percentile(scr, self.scr_percentiles)
         self.S = scr[(scr >= s_lo) & (scr <= s_hi)].astype(np.float32)
@@ -776,6 +788,7 @@ class PGDAA(A.DualTransform):
             ratios = ratios[ratios < self.max_area_ratio]
         if self.subfigure_split and ratios.size == 0:
             raise ValueError("PGDAA: no training box below max_area_ratio, the scale prior A is empty.")
+        
         self.A = ratios.astype(np.float32)
         self.backgrounds = [r for r in records if r.bbox is None]
         if not self.backgrounds:
@@ -786,7 +799,9 @@ class PGDAA(A.DualTransform):
         for e in self.target_ops:
             if e.get("name") not in TARGET_OP_NAMES:
                 raise ValueError(f"PGDAA: unknown target op {e.get('name')!r}. Available: {TARGET_OP_NAMES}")
+            
             ops.append(getattr(A, e["name"])(p=float(e.get("p", 0.5)), **dict(e.get("params") or {})))
+
         self._patch_aug = A.Compose(
             ops, bbox_params=A.BboxParams(format="pascal_voc", label_fields=["labels"], clip=True, min_visibility=0.0)
         ) if ops else None
@@ -907,11 +922,13 @@ class PGDAA(A.DualTransform):
             target = self._make_target(H, W)
             if target is None:
                 continue
+
             gray, mask, box = target
             h, w = gray.shape
             pos = self._find_position(h, w, H, W, occupied)
             if pos is None:
                 continue
+
             x, y = pos
             weights = gaussian_weights(mask, self.gaussian_sigma)  # gp(): Gaussian paste
             if self.scr_perception:
@@ -922,6 +939,7 @@ class PGDAA(A.DualTransform):
             x1, y1 = np.clip([x + box[2], y + box[3]], 0, [W, H])
             if x1 - x0 >= 1 and y1 - y0 >= 1:
                 new_boxes.append([x0 / W, y0 / H, x1 / W, y1 / H])  # albumentations' internal format
+                
         return {
             "synthetic": out,
             "new_bboxes": np.asarray(new_boxes, dtype=np.float32).reshape(-1, 4),

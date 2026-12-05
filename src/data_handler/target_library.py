@@ -30,7 +30,7 @@ Tags in ``IR_label.json`` (per frame; only 47 of the 200 train sequences have th
 ``2019092*`` recordings have empty lists). The official README names the attributes; the key
 mapping below is confirmed for these:
     OC = occlusion, FM = fast motion, SV = scale variation, DBC = dynamic background clutter,
-    TS = size class 0..3 (measured edges on sqrt(w*h): <=10, <=30, <=50, >50 px).
+    TS = target size class 0..3 (measured edges on sqrt(w*h): <=10, <=30, <=50, >50 px).
 Not documented: LR (always 0 in our copy), VE, IC. The README's thermal crossover is "TC",
 which is not a key here. Measured (notebook 05): VE is set on every frame without a target, so it
 is in effect out-of-view; IC frames have the lowest local contrast of all tags (median peak SCR ~3),
@@ -92,7 +92,8 @@ LIBRARY_COLUMNS = [
     "cut_x", "cut_y", "cut_w", "cut_h",          # cutout position/size in the source frame
     "box_x", "box_y", "box_w", "box_h",          # annotated box in cutout coordinates
     "mask_x", "mask_y", "mask_w", "mask_h",      # tight mask box in cutout coordinates
-    "ts", "polarity", "mu_b", "sigma_b", "mu_t", "peak", "scr", "scr_peak", "threshold",
+    "target_size_class", "polarity", "background_mean", "background_std", "target_mean", "peak", "scr",
+    "scr_peak", "threshold",
     "mask_px", "fill", "area_ratio", "saturated", *TAG_KEYS,
 ]
 
@@ -113,7 +114,7 @@ class LibraryConfig:
     exclude_tags: tuple[str, ...] = ()      # a frame with any of these tags set is dropped (e.g. TAG_KEYS)
     target_size_classes: tuple[int, ...] = (0, 1, 2, 3)  # target size classes (TS) that are kept, see SIZE_CLASSES
     hud_rows: int = 96                      # height of the HUD band at the top; the ring around the box must start below it
-    frame_stride: int = 10                  # per sequence keep only every n-th of the remaining frames ...
+    frame_stride: int = 20                  # per sequence keep only every n-th of the remaining frames ...
     max_frames_per_sequence: int = 100      # ... and of those at most this many, evenly spread over the sequence
 
     # Local contrast (local_contrast; the neighbourhood of PGDA Eq. 2)
@@ -257,8 +258,8 @@ def select_candidates(records: list[FrameRecord], tags: dict[str, dict[str, list
     The frames pass a chain of filters, in this order:
       1. the frame has an annotated target box;
       2. only with ``config.require_tags``: the sequence has Anti-UAV410 tags;
-      3. none of the tags in ``config.exclude_tags`` is set for the frame;
-      4. the target size class (TS tag, or computed from the box) is in ``config.target_size_classes``;
+      3. none of the tags in ``LibraryConfig.exclude_tags`` is set for the frame;
+      4. the target size class (TS tag, or computed from the box) is in ``LibraryConfig.target_size_classes``;
       5. the box does not touch the image border and its background ring lies below the HUD band;
       6. thinning per sequence: every ``frame_stride``-th remaining frame, and of those at most
          ``max_frames_per_sequence``, evenly spread (neighbouring frames are near-duplicates, and every
@@ -451,7 +452,7 @@ class TargetCut:
     cutout_origin: tuple[int, int] = (0, 0)             # (x, y) of the cutout's top-left corner in the frame
     box_in_cutout: tuple[float, float, float, float] | None = None   # annotated box (x, y, w, h) in cutout coords
     mask_box_in_cutout: tuple[int, int, int, int] | None = None      # tight box around the mask in cutout coords
-    statistics: dict = field(default_factory=dict)      # mask_px, fill, mu_t, peak, scr, area_ratio, saturated
+    statistics: dict = field(default_factory=dict)      # mask_px, fill, target_mean, peak, scr, area_ratio, saturated
                                                         # (keys = library.csv columns)
 
     @property
@@ -596,13 +597,14 @@ def segment_target(image: np.ndarray, bbox, config: LibraryConfig) -> TargetCut:
                               int(mask_right - mask_left), int(mask_bottom - mask_top))
 
     # Step 6: target statistics (PGDA Eq. 1 and Eq. 2 with the pseudo mask): mean grey value of the
-    # target (mu_t), its most extreme pixel (peak), SCR = |mu_t - background mean| / background std,
+    # target (target_mean), its most extreme pixel (peak), SCR = |target_mean - background mean| / background std,
     # share of the frame covered by the target, and whether the extreme pixel is (nearly) saturated
     target_pixels = cutout_pixels[cutout_mask].astype(np.float32)
     target_mean = float(target_pixels.mean())
     extreme_value = float(target_pixels.max()) if contrast.polarity > 0 else float(target_pixels.min())
     cut.statistics.update({
-        "mu_t": target_mean, "peak": extreme_value,
+        "target_mean": target_mean, 
+        "peak": extreme_value,
         "scr": abs(target_mean - contrast.background_mean) / contrast.background_std,
         "area_ratio": mask_pixel_count / (image_width * image_height),
         "saturated": bool(extreme_value >= 250 if contrast.polarity > 0 else extreme_value <= 5),
@@ -627,21 +629,43 @@ def _library_row(cut: TargetCut, candidate: Candidate, target_id: str, relative_
     record, contrast, statistics = candidate.record, cut.contrast, cut.statistics
     tags = candidate.tags or {}
     return {
-        "id": target_id, "file": relative_path, "dataset": record.dataset.value, "split": config.split,
-        "seq": record.seq, "frame_idx": record.frame_idx, "src_img": record.img_path,
-        "img_w": record.img_w, "img_h": record.img_h,
-        "src_x": record.bbox[0], "src_y": record.bbox[1], "src_w": record.bbox[2], "src_h": record.bbox[3],
-        "cut_x": cut.cutout_origin[0], "cut_y": cut.cutout_origin[1],
-        "cut_w": cut.cutout_gray.shape[1], "cut_h": cut.cutout_gray.shape[0],
-        "box_x": cut.box_in_cutout[0], "box_y": cut.box_in_cutout[1],
-        "box_w": cut.box_in_cutout[2], "box_h": cut.box_in_cutout[3],
-        "mask_x": cut.mask_box_in_cutout[0], "mask_y": cut.mask_box_in_cutout[1],
-        "mask_w": cut.mask_box_in_cutout[2], "mask_h": cut.mask_box_in_cutout[3],
-        "ts": candidate.target_size_class, "polarity": "bright" if contrast.polarity > 0 else "dark",
-        "mu_b": contrast.background_mean, "sigma_b": contrast.background_std,
-        "mu_t": statistics["mu_t"], "peak": statistics["peak"],
-        "scr": statistics["scr"], "scr_peak": contrast.scr_peak, "threshold": cut.threshold,
-        "mask_px": statistics["mask_px"], "fill": statistics["fill"], "area_ratio": statistics["area_ratio"],
+        "id": target_id, 
+        "file": relative_path, 
+        "dataset": record.dataset.value, 
+        "split": config.split,
+        "seq": record.seq, 
+        "frame_idx": record.frame_idx, 
+        "src_img": record.img_path,
+        "img_w": record.img_w, 
+        "img_h": record.img_h,
+        "src_x": record.bbox[0], 
+        "src_y": record.bbox[1], 
+        "src_w": record.bbox[2], 
+        "src_h": record.bbox[3],
+        "cut_x": cut.cutout_origin[0], 
+        "cut_y": cut.cutout_origin[1],
+        "cut_w": cut.cutout_gray.shape[1], 
+        "cut_h": cut.cutout_gray.shape[0],
+        "box_x": cut.box_in_cutout[0], 
+        "box_y": cut.box_in_cutout[1],
+        "box_w": cut.box_in_cutout[2], 
+        "box_h": cut.box_in_cutout[3],
+        "mask_x": cut.mask_box_in_cutout[0], 
+        "mask_y": cut.mask_box_in_cutout[1],
+        "mask_w": cut.mask_box_in_cutout[2], 
+        "mask_h": cut.mask_box_in_cutout[3],
+        "target_size_class": candidate.target_size_class, 
+        "polarity": "bright" if contrast.polarity > 0 else "dark",
+        "background_mean": contrast.background_mean, 
+        "background_std": contrast.background_std,
+        "target_mean": statistics["target_mean"], 
+        "peak": statistics["peak"],
+        "scr": statistics["scr"], 
+        "scr_peak": contrast.scr_peak, 
+        "threshold": cut.threshold,
+        "mask_px": statistics["mask_px"], 
+        "fill": statistics["fill"], 
+        "area_ratio": statistics["area_ratio"],
         "saturated": statistics["saturated"], **{tag_name: tags.get(tag_name, np.nan) for tag_name in TAG_KEYS},
     }
 
@@ -696,8 +720,10 @@ def build_library(config: LibraryConfig | None = None, output_dir: Path = LIBRAR
     # The file marks the folder as a target library (so a later rebuild may delete it) and shows
     # that a build stopped halfway if the status is never set to "complete".
     (output_dir / TARGETS_DIR).mkdir(parents=True)
-    build_info = {"created": datetime.now().isoformat(timespec="seconds"), "status": "incomplete",
-                  "config": config.to_dict(), "funnel": funnel}
+    build_info = {"created": datetime.now().isoformat(timespec="seconds"), 
+                  "status": "incomplete",
+                  "config": config.to_dict(), 
+                  "funnel": funnel}
     (output_dir / INFO_FILE).write_text(json.dumps(build_info, indent=2), encoding="utf-8")
 
     # Step 3: cut out every candidate target. Read the frame, segment the target inside its box
@@ -736,9 +762,11 @@ def build_library(config: LibraryConfig | None = None, output_dir: Path = LIBRAR
     # Step 5: overwrite build_info.json with status "complete" and the summary of the build
     # (funnel, segmentation results, number of targets and sequences, duration) and log the summary.
     sequence_count = int(library_table.groupby(["dataset", "seq"]).ngroups)
-    build_info.update({"status": "complete", "funnel": funnel,
+    build_info.update({"status": "complete", 
+                       "funnel": funnel,
                        "segmentation": dict(segmentation_results.most_common()),
-                       "n_targets": len(library_table), "n_sequences": sequence_count,
+                       "n_targets": len(library_table), 
+                       "n_sequences": sequence_count,
                        "per_dataset": library_table.dataset.value_counts().to_dict(),
                        "duration_s": round(time.perf_counter() - start_time, 1)})
     (output_dir / INFO_FILE).write_text(json.dumps(build_info, indent=2), encoding="utf-8")

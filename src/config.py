@@ -107,6 +107,7 @@ def load_run_config(path: str | Path) -> dict[str, Any]:
     unknown = set(cfg) - _TOP_LEVEL_KEYS
     if unknown:
         raise ConfigError(f"Unknown top-level keys {sorted(unknown)}. Allowed: {sorted(_TOP_LEVEL_KEYS)}")
+    
     missing = {"datasets", "sampling", "model", "train"} - set(cfg)
     if missing:
         raise ConfigError(f"Missing sections: {sorted(missing)}")
@@ -123,6 +124,7 @@ def load_run_config(path: str | Path) -> dict[str, Any]:
 
     if not cfg["datasets"]:
         raise ConfigError("`datasets` is empty.")
+    
     for ds in cfg["datasets"]:
         if "name" not in ds:
             raise ConfigError(f"Dataset entry {ds} is missing `name`.")
@@ -133,6 +135,7 @@ def load_run_config(path: str | Path) -> dict[str, Any]:
                 f"Unknown dataset '{ds['name']}'. Known: {[d.value for d in DatasetName]} "
                 "(add new ones to config.DatasetName)."
             ) from None
+        
         ds.setdefault("format", "default")
         ds.setdefault("enabled", True)
         ds["root"] = _resolve(ds["root"]) if "root" in ds else ds["name"].root
@@ -143,11 +146,13 @@ def load_run_config(path: str | Path) -> dict[str, Any]:
             if split == "test":
                 continue
             raise ConfigError(f"`sampling.{split}` is missing.")
+        
         if "method" not in cfg["sampling"][split]:
             raise ConfigError(f"`sampling.{split}.method` is missing.")
 
     if "weights" not in cfg["model"]:
         raise ConfigError("`model.weights` is missing (e.g. yolo26n.pt or a model .yaml).")
+    
     cfg["model"].setdefault("imgsz", 640)
 
     train = cfg["train"] or {}
@@ -158,11 +163,13 @@ def load_run_config(path: str | Path) -> dict[str, Any]:
             f"Ultralytics augmentation keys {sorted(forbidden)} are not allowed in `train:`. "
             "They are always disabled; use the `augmentation:` section instead."
         )
+    
     managed = set(train) & _MANAGED_TRAIN_KEYS
     if managed:
         raise ConfigError(
             f"Keys {sorted(managed)} are set from other sections (run/model) and must not appear in `train:`."
         )
+    
     train.setdefault("device", "auto")
 
     cfg["augmentation"] = cfg.get("augmentation") or {}
@@ -178,9 +185,11 @@ def _check_p(p: Any, where: str) -> None:
 def _validate_entry(entry: Any, where: str) -> None:
     if not isinstance(entry, dict) or "name" not in entry:
         raise ConfigError(f"Augmentation entry {entry} in {where} is missing `name`.")
+    
     unknown = set(entry) - {"name", "enabled", "p", "params"}
     if unknown:
         raise ConfigError(f"{where}.{entry['name']}: unknown keys {sorted(unknown)} (allowed: name, enabled, p, params).")
+    
     entry.setdefault("enabled", True)
     entry.setdefault("p", 1.0)
     entry["params"] = entry.get("params") or {}
@@ -196,10 +205,12 @@ def _validate_augmentation(aug: dict) -> None:
             "`augmentation.pipeline` is the old flat layout. Put the entries into the sections "
             f"{list(AUG_SECTION_ORDER)} (`augmentation.<section>.pipeline`), see configs/template.yaml."
         )
+    
     unknown = set(aug) - {"bbox", "order", *AUG_SECTION_ORDER}
     if unknown:
         raise ConfigError(f"Unknown keys {sorted(unknown)} in `augmentation`. "
                           f"Allowed: bbox, order, {', '.join(AUG_SECTION_ORDER)}")
+    
     aug.setdefault("bbox", {})
     order = aug.setdefault("order", list(AUG_SECTION_ORDER))
     if sorted(order) != sorted(AUG_SECTION_ORDER):
@@ -212,6 +223,7 @@ def _validate_augmentation(aug: dict) -> None:
         unknown = set(sec) - {"enabled", "pipeline"}
         if unknown:
             raise ConfigError(f"Unknown keys {sorted(unknown)} in `augmentation.{section}` (allowed: enabled, pipeline).")
+        
         sec.setdefault("enabled", True)
         sec["pipeline"] = sec.get("pipeline") or []
         for item in sec["pipeline"]:
@@ -219,12 +231,15 @@ def _validate_augmentation(aug: dict) -> None:
                 group = item["one_of"] or {}
                 item["one_of"] = group
                 where = f"augmentation.{section}.one_of"
+                
                 if set(item) != {"one_of"}:
                     raise ConfigError(f"A one_of item in augmentation.{section} must only contain `one_of:` "
                                       f"(put enabled/p/pipeline inside it), got keys {sorted(item)}.")
+                
                 unknown = set(group) - {"enabled", "p", "pipeline"}
                 if unknown:
                     raise ConfigError(f"Unknown keys {sorted(unknown)} in {where} (allowed: enabled, p, pipeline).")
+                
                 group.setdefault("enabled", True)
                 group.setdefault("p", 1.0)
                 _check_p(group["p"], where)

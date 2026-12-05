@@ -1,9 +1,10 @@
 """Section "default" of the augmentation config: generic augmentations.
 
 `TRANSFORMS` is the registry of the names allowed in the `default:` section of a run config.
-For now it holds the generic Albumentations entries the template already had, plus the grey-value
-histogram shift / compression (functions in augmentations/ir.py). The final list (with a
-literature reference per entry) is still to be decided.
+For now it holds generic Albumentations entries plus the grey-value histogram shift / compression
+(functions in augmentations/ir.py). The final list (with a literature reference per entry) is still
+to be decided. Not offered: VerticalFlip (breaks the sky-above-ground prior), GaussNoise and
+GaussianBlur (covered by the physically modelled `netd` and `optical_blur` of the `ir` section).
 
 All of them work on grayscale uint8 HxW frames; the spatial ones also move the boxes.
 """
@@ -47,11 +48,8 @@ class GreyValueTransform(A.ImageOnlyTransform):
 # Name in the `default:` section -> factory(p=..., **params) -> transform
 TRANSFORMS: dict[str, Callable[..., A.BasicTransform]] = {
     "HorizontalFlip": A.HorizontalFlip,
-    "VerticalFlip": A.VerticalFlip,
     "Affine": A.Affine,
     "RandomBrightnessContrast": A.RandomBrightnessContrast,
-    "GaussNoise": A.GaussNoise,
-    "GaussianBlur": A.GaussianBlur,
     "CLAHE": A.CLAHE,
     **{name: partial(GreyValueTransform, name) for name in GREY_VALUE_OPS},
 }

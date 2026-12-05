@@ -22,8 +22,8 @@ python src/main.py -c configs/template.yaml --freeze-test   # fix the test set O
 python src/main.py -c configs/exp.yaml -t               # train
 python src/main.py -c configs/exp.yaml -t --dry-run     # quick end-to-end check
 python src/main.py -c configs/exp.yaml -t -v            # train with detailed DEBUG log
-python src/main.py -r weights/<ts>                      # continue an interrupted run (<ts> = run folder name)
-python src/main.py -e weights/<ts>                      # robustness test of a finished run
+python src/main.py -r weights/<run_folder>              # continue an interrupted run (<run_folder> = run folder name)
+python src/main.py -e weights/<run_folder>              # robustness test of a finished run
 ```
 
 | Option | Meaning |
@@ -34,7 +34,7 @@ python src/main.py -e weights/<ts>                      # robustness test of a f
 | `-r`, `--resume RUN_DIR` | continue an interrupted run from `RUN_DIR/weights/last.pt` with its own `config.yaml` (same folder, same frames), then test |
 | `-e`, `--evaluate RUN_DIR` | robustness test of a finished run: `RUN_DIR/weights/best.pt` on the frozen test set, clean and per test of the suite → `RUN_DIR/robustness_metrics.json` |
 | `--suite YAML` | with `-e`: robustness suite (default: the run's `run.robustness_suite`, else `configs/robustness.yaml`) |
-| `--dry-run` | with `-t`: 32 frames per split, 1 CPU epoch, augmented previews, output in `output/dryrun/<ts>/`; with `-e`: only those 32 test frames, on the CPU |
+| `--dry-run` | with `-t`: 32 frames per split, 1 CPU epoch, augmented previews, output in `output/dryrun/<timestamp>/`; with `-e`: only those 32 test frames, on the CPU |
 | `-p`, `--prepare ID [ID ...]` | extract dataset zips: `100` = CST-AntiUAV, `410` = Anti-UAV410 |
 | `-l`, `--build-library` | rebuild `data/library/` (PGDA target library) with the default `LibraryConfig` |
 | `-v`, `--verbose` | DEBUG log instead of INFO |
@@ -61,15 +61,21 @@ folder, but only if it is a library (contains `build_info.json`).
 
 ```bash
 cp configs/template.yaml configs/my_exp.yaml   # edit: datasets, sampling, model, train, augmentation
-python src/main.py -c configs/my_exp.yaml -t --dry-run   # check, look at output/dryrun/<ts>/previews/
+python src/main.py -c configs/my_exp.yaml -t --dry-run   # check, look at output/dryrun/<timestamp>/previews/
 python src/main.py -c configs/my_exp.yaml -t
 tensorboard --logdir weights                             # watch / compare training curves
 ```
 
+In `configs/template.yaml` almost every augmentation is enabled (including ACB and PGDAA, so the PGDA
+library from `python src/main.py -l` must exist); switch off what an
+experiment does not use. The template samples every 20th frame of train and val (`sampling`).
+
 Then compare the finished runs in `notebooks/08_compare_runs.ipynb` (see Notebooks).
+The whole training pipeline, the target library and the effect of every parameter are explained in
+[docs/training_pipeline.md](docs/training_pipeline.md).
 
 Every run gets a folder `weights/<YYYYMMDD-HHMMSS>_<config name>/` (start time + file name of the run
-config without `.yaml`, e.g. `weights/20261126-093000_my_exp/`; `<ts>` below means this folder name) with config snapshots, git/env info,
+config without `.yaml`, e.g. `weights/20261126-093000_my_exp/`; `<run_folder>` below means this folder name) with config snapshots, git/env info,
 manifests of the used frames, `run.log`, the Ultralytics results, `weights/{best,last,epochN}.pt`
 and `test_metrics.json` (+ `robustness_metrics.json`, see below).
 
@@ -87,14 +93,14 @@ grey-value drift, flip, …; same entry syntax as the `default` / `ir` / `edge_c
 Each test corrupts every frame of the frozen test set; the random state depends only on the test name and
 the frame, so every model sees exactly the same corrupted frames. With `run.robustness_suite:
 configs/robustness.yaml` it runs after the test evaluation (the suite is checked before training);
-`python src/main.py -e weights/<ts>` runs it for a finished run (appends to its `run.log`, replaces
+`python src/main.py -e weights/<run_folder>` runs it for a finished run (appends to its `run.log`, replaces
 `robustness_metrics.json`). The JSON holds the suite's `sha256`, the clean groups, and per test the
 pipeline, the same groups as `test_metrics.json` and `delta` = test − clean; `run.log` shows a table
 for all frames. It is a diagnosis only: model selection stays on the clean val set. A test whose effect
 is also in the training pipeline measures in-distribution robustness. Keep the suite fixed once runs are
 compared (renaming a test changes its corrupted frames).
 
-**Interrupted run.** `python src/main.py -r weights/<ts>` continues from `last.pt` in the same folder.
+**Interrupted run.** `python src/main.py -r weights/<run_folder>` continues from `last.pt` in the same folder.
 The frame lists are rebuilt from the run's `config.yaml` and must match its manifests.
 
 **Config errors** (unknown augmentation, misspelled or invalid parameter, `p` outside [0, 1]) stop the
@@ -107,7 +113,7 @@ The `augmentation:` section of the config has four sections, run in the order of
 |---|---|---|
 | `sota` | `src/augmentations/sota.py` | `ACB` (Tong et al. 2024), `PGDAA` (PGDA adapted, Wang et al. 2022; needs `-l`) |
 | `default` | `src/augmentations/default.py` | generic Albumentations transforms, grey-value `histogram_shift` / `histogram_compression` |
-| `edge_cases` | `src/augmentations/edge_cases.py` | difficult detection cases (list still empty) |
+| `edge_cases` | `src/augmentations/edge_cases.py` | difficult detection cases: `zoom_out` (SSD zoom-out, tiny targets), `occlusion` (Random Erasing inside the boxes) |
 | `ir` | `src/augmentations/ir.py` | IR camera effects: `optical_blur`, `motion_blur`, `fpn`, `stripe_noise`, `netd`, `salt_and_pepper` |
 
 A section only accepts the names of its registry. `enabled` switches a section, a group or a
@@ -128,7 +134,8 @@ explained in `configs/template.yaml`. `PGDAA` (`src/augmentations/sota.py`) foll
 with probability p the sample is replaced by a synthetic image (pure-background subfigure + library
 targets, scaled to the train size prior A and adjusted to the SCR prior S). Every deviation from the
 paper and how it is handled: `src/augmentations/PGDAA_deviations.md` (for ACB:
-`src/augmentations/ACB_deviations.md`). `<run folder>/augmentation.txt` and the dry-run previews show
+`src/augmentations/ACB_deviations.md`).
+`<run folder>/augmentation.txt` and the dry-run previews show
 the built pipeline (order, sections, groups, on/off) and the boxes.
 
 Model: `model.weights: yolo26n.pt` = pretrained, `yolo26n.yaml` = from scratch (no weights loaded,

@@ -78,15 +78,17 @@ model:
 #     close_mosaic, ...): they are ALWAYS off; use the `augmentation:` section.
 #   - model, data, imgsz, project, name, exist_ok, save_period, seed, deterministic:
 #     set from the sections above.
+#   - optimizer: auto and batch: -1 / fractions (AutoBatch): their result depends on the data size
+#     or the GPU, so runs would not be comparable. Optimizer and batch must be fixed.
 # -----------------------------------------------------------------------------
 train:
   epochs: 5
-  batch: 16             # int, or -1 = AutoBatch (fit to GPU memory)
+  batch: 16             # fixed int >= 1 (AutoBatch -1 / fractions are rejected: result depends on the GPU)
   device: auto          # auto -> first NVIDIA GPU (0) if CUDA available, else cpu; or 0 / "cpu"
   amp: true             # mixed precision on GPU
   workers: 8            # dataloader worker processes
   cache: false          # false / ram / disk
-  optimizer: auto       # SGD, AdamW, Adam, ... or auto
+  optimizer: AdamW      # fixed optimizer (SGD, AdamW, Adam, ...); `auto` is rejected (it overwrites lr0/momentum)
   lr0: 0.01
   lrf: 0.01
   momentum: 0.937
@@ -181,12 +183,9 @@ augmentation:
     pipeline:
       # --- geometric ---
       - {name: HorizontalFlip, enabled: true,  p: 0.5}
-      - {name: VerticalFlip,   enabled: false, p: 0.5}
       - {name: Affine,         enabled: false, p: 0.5, params: {scale: [0.8, 1.2], translate_percent: [-0.1, 0.1], rotate: [-10, 10]}}
       # --- photometric ---
       - {name: RandomBrightnessContrast, enabled: false, p: 0.5, params: {brightness_limit: 0.15, contrast_limit: 0.2}}
-      - {name: GaussNoise,     enabled: false, p: 0.5, params: {std_range: [0.01, 0.05]}}
-      - {name: GaussianBlur,   enabled: false, p: 0.3, params: {blur_limit: [3, 5]}}
       - {name: CLAHE,          enabled: false, p: 0.3, params: {clip_limit: 2.0, tile_grid_size: [8, 8]}}
       - {name: histogram_shift,       enabled: false, p: 0.3, params: {delta_limit: 30}}
       - {name: histogram_compression, enabled: false, p: 0.3, params: {gamma_min: 0.3, gamma_max: 0.9}}

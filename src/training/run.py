@@ -26,8 +26,8 @@ import config
 from data_handler.augmentation import build_albumentations, describe_pipeline
 from data_handler.sources import NoDataError, collect_split, load_test_set, write_manifest
 from log_setup import add_log_file, get_logger, remove_log_file
-from models.yolo import resolve_device, resolve_model_weights
-from utils.utils import env_info, git, plain, seed_everything
+from models.yolo import resolve_model_weights
+from utils.utils import env_info, git, plain, resolve_device, seed_everything
 
 logger = get_logger(__name__)
 
@@ -130,14 +130,15 @@ def run(cfg_path: str | Path | None, dry_run: bool = False, resume_dir: str | Pa
 
     The complete log of the run is also written to <run_dir>/run.log (appended when resuming).
     """
-    resume_ckpt = None
+    resume_checkpoint = None
     if resume_dir is not None:
         run_dir = Path(resume_dir).resolve()
-        resume_ckpt = run_dir / "weights" / "last.pt"
+        resume_checkpoint = run_dir / "weights" / "last.pt"
         cfg_path = run_dir / "config.yaml"
-        for f in (resume_ckpt, cfg_path, run_dir / "data.yaml"):
+        for f in (resume_checkpoint, cfg_path, run_dir / "data.yaml"):
             if not f.exists():
                 raise FileNotFoundError(f"Cannot resume {run_dir}: {f.name} not found.")
+            
         output_root, timestamp = run_dir.parent, run_dir.name
         cfg = config.load_run_config(cfg_path)
     else:
@@ -146,6 +147,7 @@ def run(cfg_path: str | Path | None, dry_run: bool = False, resume_dir: str | Pa
         if cfg["run"]["test_after_training"] and not Path(cfg["run"]["test_set"]).exists():
             raise NoDataError(f"Frozen test set {cfg['run']['test_set']} not found. Create it once with "
                               "`python src/main.py -c configs/template.yaml --freeze-test`.")
+        
         timestamp = f"{datetime.now():%Y%m%d-%H%M%S}_{run_folder_label(cfg_path)}"
         output_root = config.OUTPUT_DIR / "dryrun" if dry_run else Path(cfg["run"]["output_root"])
         run_dir = output_root / timestamp
@@ -153,12 +155,12 @@ def run(cfg_path: str | Path | None, dry_run: bool = False, resume_dir: str | Pa
 
     log_handler = add_log_file(run_dir / "run.log")
     try:
-        if resume_ckpt is not None:
+        if resume_checkpoint is not None:
             logger.info("=" * 15 + f" RESUME {datetime.now():%Y-%m-%d %H:%M:%S} " + "=" * 15)
         logger.info(f"Run config: {cfg_path}" + ("  [DRY RUN]" if dry_run else ""))
         logger.debug("Resolved run config:\n" + yaml.safe_dump(plain(cfg), sort_keys=False))
         logger.info(f"Run directory: {run_dir}")
-        _run(cfg, cfg_path, run_dir, output_root, timestamp, dry_run, resume_ckpt)
+        _run(cfg, cfg_path, run_dir, output_root, timestamp, dry_run, resume_checkpoint)
     except Exception as e:
         logger.exception(f"Run failed. Partial results in {run_dir}")  # traceback also lands in run.log
         e.already_logged = True  # main.py does not log it a second time
@@ -174,15 +176,17 @@ def _check_same_frames(split_records: dict, run_dir: Path) -> None:
         txt = run_dir / "manifests" / f"{split}.txt"
         if not txt.exists():
             raise FileNotFoundError(f"Cannot resume: {txt} not found.")
+        
         saved = txt.read_text(encoding="utf-8").split()
         if saved != [r.img_path for r in records]:
             raise ValueError(f"Cannot resume: the {split} frames differ from the original run ({len(saved)} saved, "
                              f"{len(records)} now). Data, config or test set changed since the run started.")
+    
     logger.info("Resume: frame lists identical to the original run.")
 
 
 def _run(cfg: dict, cfg_path: Path, run_dir: Path, output_root: Path, timestamp: str, dry_run: bool,
-         resume_ckpt: Path | None = None) -> None:
+         resume_checkpoint: Path | None = None) -> None:
     from ultralytics import settings as ul_settings
 
     from training.evaluate import evaluate_robustness, evaluate_test
@@ -214,7 +218,7 @@ def _run(cfg: dict, cfg_path: Path, run_dir: Path, output_root: Path, timestamp:
             test_set["frames"] = len(split_records["test"])
             test_set["dry_run_subset"] = True
 
-    if resume_ckpt is not None:
+    if resume_checkpoint is not None:
         _check_same_frames(split_records, run_dir)
         data_yaml = run_dir / "data.yaml"
     else:
@@ -240,12 +244,12 @@ def _run(cfg: dict, cfg_path: Path, run_dir: Path, output_root: Path, timestamp:
     if dry_run:
         train_args.update(epochs=1, batch=4, workers=0, device="cpu", plots=False)
 
-    if resume_ckpt is not None:
+    if resume_checkpoint is not None:
         # Ultralytics takes every argument from the checkpoint; only these may change on resume.
-        overrides = {"resume": str(resume_ckpt), "data": str(data_yaml), "device": device,
+        overrides = {"resume": str(resume_checkpoint), "data": str(data_yaml), "device": device,
                      "workers": train_args.get("workers", 8)}
         dirty = write_git_snapshot(run_dir / f"git.resume-{datetime.now():%Y%m%d-%H%M%S}.txt")
-        logger.info(f"Resuming from {resume_ckpt} (code state at resume: git dirty = {dirty})")
+        logger.info(f"Resuming from {resume_checkpoint} (code state at resume: git dirty = {dirty})")
     else:
         overrides = {
             **train_args,
@@ -271,11 +275,13 @@ def _run(cfg: dict, cfg_path: Path, run_dir: Path, output_root: Path, timestamp:
 
     # --- train -------------------------------------------------------------
     logger.info(f"Training: {train_args.get('epochs')} epochs, batch {train_args.get('batch')}, device {device}, "
-                f"model {overrides.get('model', resume_ckpt)}")
+                f"model {overrides.get('model', resume_checkpoint)}")
     with step("Training"):
         trainer = RecordDetectionTrainer(
-            split_records=split_records, albu=albu,
-            snapshot_every=1 if dry_run else run_cfg["checkpoint_every_n_epochs"], overrides=overrides,
+            split_records=split_records, 
+            albu=albu,
+            snapshot_every=1 if dry_run else run_cfg["checkpoint_every_n_epochs"], 
+            overrides=overrides,
         )
         trainer.train()
 
@@ -302,7 +308,7 @@ def evaluate_run(run_dir: str | Path, suite: str | Path | None = None, dry_run: 
     the suite (`suite`, else the run's `run.robustness_suite`, else config.ROBUSTNESS_SUITE_FILE).
 
     Uses the run's own config.yaml and data.yaml, appends to its run.log and writes robustness_metrics.json
-    (an existing one is replaced) and git.evaluate-<ts>.txt. `dry_run`: the 32 test frames and CPU settings of a
+    (an existing one is replaced) and git.evaluate-<timestamp>.txt. `dry_run`: the 32 test frames and CPU settings of a
     dry run. Returns the path of robustness_metrics.json.
     """
     from training.evaluate import evaluate_robustness

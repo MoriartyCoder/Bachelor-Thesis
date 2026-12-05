@@ -1,4 +1,4 @@
-"""Model setup for training: device and model weights.
+"""Model setup for training: model weights.
 
 From scratch: `model.weights: yolo26n.yaml` (architecture only, no weights are loaded; Ultralytics
 initializes the layers, the input channels come from data.yaml `channels: 1`).
@@ -11,18 +11,8 @@ from pathlib import Path
 
 import config
 from log_setup import get_logger
-from utils.utils import auto_device
 
 logger = get_logger(__name__)
-
-
-def resolve_device(device):
-    """'auto' -> 0 (first NVIDIA GPU) if CUDA is available, else 'cpu'. Other values pass through."""
-    if device in (None, "auto"):
-        resolved = 0 if auto_device() == "cuda" else "cpu"
-        logger.debug(f"device 'auto' -> {resolved!r}")
-        return resolved
-    return device
 
 
 def resolve_model_weights(weights: str) -> str:
