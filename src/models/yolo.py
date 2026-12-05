@@ -1,8 +1,8 @@
 """Model setup for training: model weights.
 
-From scratch: `model.weights: yolo26n.yaml` (architecture only, no weights are loaded; Ultralytics
+From scratch: `model.weights: yolov8m.yaml` (architecture only, no weights are loaded; Ultralytics
 initializes the layers, the input channels come from data.yaml `channels: 1`).
-Pretrained: `model.weights: yolo26n.pt` (downloaded to weights/pretrained/).
+Pretrained: `model.weights: yolov8m.pt` (template default; downloaded to weights/pretrained/).
 """
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ logger = get_logger(__name__)
 
 
 def resolve_model_weights(weights: str) -> str:
-    """Bare model names (e.g. yolo26n.pt) are kept in weights/pretrained/ instead of the cwd."""
+    """Bare model names (e.g. yolov8m.pt) are kept in weights/pretrained/ instead of the cwd."""
     p = Path(weights)
     local = config._resolve(p)
     if local.exists():
         logger.debug(f"model weights: local file {local}")
         return str(local)
-    if p.suffix != ".pt" or len(p.parts) > 1:  # e.g. yolo26n.yaml (built-in architecture) -> let ultralytics resolve
+    if p.suffix != ".pt" or len(p.parts) > 1:  # e.g. yolov8m.yaml (built-in architecture) -> let ultralytics resolve
         logger.debug(f"model weights: '{weights}' resolved by ultralytics")
         return weights
     from ultralytics.utils.downloads import attempt_download_asset

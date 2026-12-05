@@ -138,7 +138,7 @@ paper and how it is handled: `src/augmentations/PGDAA_deviations.md` (for ACB:
 `<run folder>/augmentation.txt` and the dry-run previews show
 the built pipeline (order, sections, groups, on/off) and the boxes.
 
-Model: `model.weights: yolo26n.pt` = pretrained, `yolo26n.yaml` = from scratch (no weights loaded,
+Model: `model.weights: yolov8m.pt` (template default) = pretrained, `yolov8m.yaml` = from scratch (no weights loaded,
 Ultralytics' default initialization). The input is only divided by 255 (no mean/std normalization).
 
 ## Code layout (`src/`)

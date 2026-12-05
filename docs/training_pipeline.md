@@ -116,11 +116,12 @@ needed; it is about 30 lines.
 - **Preprocessing**: uint8 → float / 255. No mean/std normalisation.
 - **Model**: `model.weights` (`*.pt` pretrained, `*.yaml` from scratch). The pretrained first conv is
   summed over RGB to 1 channel.
-- **Loss** (YOLO26, end-to-end head, `reg_max: 1`): two heads are trained, one-to-many (top-10
-  assignment) and one-to-one (NMS-free inference). Each head's loss =
-  `box · CIoU-loss + cls · BCE + dfl · L1(box distances)`; the one-to-many weight decays from 0.8 to
-  0.1 over the epochs. Positive samples come from the Task-Aligned Assigner (TOOD); boxes smaller than
-  the stride are enlarged for candidate selection (small-target-aware assignment).
+- **Loss** (YOLOv8, template default `yolov8m`): one anchor-free head, `reg_max: 16`. Loss =
+  `box · CIoU-loss + cls · BCE + dfl · DFL` (Distribution Focal Loss: every box side is predicted as a
+  distribution over 16 bins). Positive samples come from the Task-Aligned Assigner (TOOD, top 10);
+  boxes smaller than the stride are enlarged for candidate selection (small-target-aware assignment).
+- **Inference**: NMS with Ultralytics' val defaults (IoU 0.7, conf 0.001, max_det 300), for the val
+  split and the test evaluation alike; no code sets them.
 - **Optimizer / LR**: fixed SGD with Nesterov momentum; `lr0`, `lrf`, `momentum`, `weight_decay`,
   `warmup_*`, `cos_lr`, `nbs` (see 3.4). The loss and the optimizer are constants of the thesis, the same
   in every run.
@@ -166,7 +167,7 @@ needed; it is about 30 lines.
 
 | key | effect | influence |
 |---|---|---|
-| `weights` | `yolo26n.pt` (pretrained) / `yolo26n.yaml` (scratch) | pretrained converges faster and usually higher; from scratch shows augmentation effects more strongly but needs far more epochs. n/s/m/l/x trade speed for capacity. |
+| `weights` | `yolov8m.pt` (pretrained, template default) / `yolov8m.yaml` (scratch) | pretrained converges faster and usually higher; from scratch shows augmentation effects more strongly but needs far more epochs. n/s/m/l/x trade speed for capacity. |
 | `imgsz` | letterbox size | frames are 640×512 and `scaleup: false`, so 640 = native resolution. A smaller size shrinks tiny drones below the stride (8 px for P3): recall on ≤10 px targets drops. Larger than 640 does not upscale (scaleup off) and only adds padding. |
 
 ### 3.4 `train` (passed to Ultralytics)

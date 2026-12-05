@@ -59,16 +59,16 @@ datasets:
 #   all             -> every frame
 # -----------------------------------------------------------------------------
 sampling:
-  train: {method: stride_fraction, stride: 5, fraction: 1.0}
-  val:   {method: stride_fraction, stride: 5, fraction: 1.0}
-  test:  {method: stride_fraction, stride: 5, fraction: 1.0}   # only used by --freeze-test (frozen test set)
+  train: {method: stride_fraction, stride: 20, fraction: 1.0}
+  val:   {method: stride_fraction, stride: 20, fraction: 1.0}
+  test:  {method: stride_fraction, stride: 5,  fraction: 1.0}   # only used by --freeze-test (frozen test set)
 
 # -----------------------------------------------------------------------------
 # Model
 # -----------------------------------------------------------------------------
 model:
-  weights: yolo26n.yaml # pretrained: yolo26{n,s,m,l,x}.pt / yolo11n.pt ... (downloaded to weights/pretrained/)
-                        # from scratch: yolo26n.yaml; or a path to an own .pt
+  weights: yolov8m.yaml # from scratch (architecture only). Pretrained: yolov8{n,s,m,l,x}.pt / yolo11n.pt /
+                        # yolo26n.pt ... (downloaded to weights/pretrained/); or a path to an own .pt
   imgsz: 640            # training/eval image size (frames are 640x512)
 
 # -----------------------------------------------------------------------------
@@ -83,7 +83,9 @@ model:
 # -----------------------------------------------------------------------------
 train:
   epochs: 5
-  batch: 16             # fixed int >= 1 (AutoBatch -1 / fractions are rejected: result depends on the GPU)
+  batch: 16             # fixed int >= 1 (gradients are accumulated to nbs = 64 images per step);
+                        # yolov8m at 640 px with amp needs roughly 8-10 GB GPU memory at 16. If it runs
+                        # out of memory, lower it, and then use the same value for every run.
   device: auto          # auto -> first NVIDIA GPU (0) if CUDA available, else cpu; or 0 / "cpu"
   amp: true             # mixed precision on GPU
   workers: 8            # dataloader worker processes
@@ -96,6 +98,14 @@ train:
   warmup_epochs: 0.0
   cos_lr: false
   patience: 50          # early stopping after N epochs without val improvement
+  # loss gains (Ultralytics defaults for YOLOv8, pinned so every run documents them):
+  # YOLOv8 loss = box * CIoU + cls * BCE + dfl * DFL (Distribution Focal Loss: each box side is predicted
+  # as a distribution over 16 bins, reg_max 16); one head, positives from the Task-Aligned Assigner.
+  # Inference with NMS, Ultralytics val defaults (also used for the test evaluation):
+  # IoU 0.7, conf 0.001, max_det 300.
+  box: 7.5
+  cls: 0.5
+  dfl: 1.5
   plots: true
 
 # -----------------------------------------------------------------------------

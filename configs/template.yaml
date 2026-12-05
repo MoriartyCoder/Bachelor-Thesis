@@ -67,8 +67,8 @@ sampling:
 # Model
 # -----------------------------------------------------------------------------
 model:
-  weights: yolo26n.pt   # pretrained models: yolo26{n,s,m,l,x}.pt / yolo11n.pt ... (downloaded to weights/pretrained/)
-                        # from scratch: yolo26n.yaml or yolov8{n,s,m,l,x}.yaml
+  weights: yolov8m.pt   # pretrained models: yolov8{n,s,m,l,x}.pt / yolo11n.pt / yolo26n.pt ... (downloaded to weights/pretrained/)
+                        # from scratch: yolov8m.yaml or yolo26n.yaml ...
                         # trained model: a path to an own .pt
   imgsz: 640            # training/eval image size (frames are 640x512)
 
@@ -83,13 +83,16 @@ model:
 #     or the GPU, so runs would not be comparable. Optimizer and batch must be fixed.
 # -----------------------------------------------------------------------------
 train:
-  epochs: 100
-  batch: 16             # fixed int >= 1 (gradients are accumulated to nbs = 64 images per step)
+  epochs: 50
+  batch: 16             # fixed int >= 1 (gradients are accumulated to nbs = 64 images per step);
+                        # yolov8m at 640 px with amp needs roughly 8-10 GB GPU memory at 16. If it runs
+                        # out of memory, lower it, and then use the same value for every run.
   device: auto          # auto -> first NVIDIA GPU (0) if CUDA available, else cpu; or 0 / "cpu"
   amp: true             # mixed precision on GPU
   workers: 8            # dataloader worker processes
   cache: false          # false / ram / disk
-  optimizer: SGD        # fixed for every run (SGD + Nesterov, YOLO standard); `auto` is rejected
+  optimizer: SGD        # fixed for every run (SGD + Nesterov); `auto` is rejected
+  # lr0 ... warmup_epochs: Ultralytics defaults, the values YOLOv8 was trained with
   lr0: 0.01             # initial learning rate (after warmup)
   lrf: 0.01             # final learning rate = lr0 * lrf
   momentum: 0.937       # SGD momentum
@@ -97,8 +100,11 @@ train:
   warmup_epochs: 3.0
   cos_lr: false
   patience: 50          # early stopping after N epochs without val improvement
-  # loss gains (Ultralytics defaults, pinned so every run documents them):
-  # YOLO26 loss = box * CIoU + cls * BCE + dfl * L1 of the box distances (one-to-many + one-to-one head)
+  # loss gains (Ultralytics defaults for YOLOv8, pinned so every run documents them):
+  # YOLOv8 loss = box * CIoU + cls * BCE + dfl * DFL (Distribution Focal Loss: each box side is predicted
+  # as a distribution over 16 bins, reg_max 16); one head, positives from the Task-Aligned Assigner.
+  # Inference with NMS, Ultralytics val defaults (also used for the test evaluation):
+  # IoU 0.7, conf 0.001, max_det 300.
   box: 7.5
   cls: 0.5
   dfl: 1.5
@@ -210,8 +216,8 @@ augmentation:
   edge_cases:
     enabled: true
     pipeline:
-      - {name: zoom_out,  enabled: true, p: 0.5, params: {max_ratio: 2.0}}
-      - {name: occlusion, enabled: true, p: 0.5, params: {num_holes_range: [1, 1], hole_height_range: [0.2, 0.6],
+      - {name: zoom_out,  enabled: true, p: 0.15, params: {max_ratio: 2.0}}
+      - {name: occlusion, enabled: true, p: 0.15, params: {num_holes_range: [1, 1], hole_height_range: [0.2, 0.6],
                                                           hole_width_range: [0.2, 0.6], fill: random_uniform}}
 
   ir:
@@ -221,8 +227,8 @@ augmentation:
           enabled: true
           p: 0.2
           pipeline:
-            - {name: optical_blur, p: 1.0, params: {sigma_0: 1.2, rho: 1.0}}
-            - {name: motion_blur,  p: 1.0, params: {sigma_0: 2.0, rho: 0.15, theta: 0.0}}
+            - {name: optical_blur, p: 0.5, params: {sigma_0: 1.2, rho: 1.0}}
+            - {name: motion_blur,  p: 0.5, params: {sigma_0: 2.0, rho: 0.15, theta: 0.0}}
       - one_of:           # only FPN OR stripe noise
           enabled: true
           p: 0.3

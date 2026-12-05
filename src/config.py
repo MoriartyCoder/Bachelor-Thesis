@@ -151,7 +151,7 @@ def load_run_config(path: str | Path) -> dict[str, Any]:
             raise ConfigError(f"`sampling.{split}.method` is missing.")
 
     if "weights" not in cfg["model"]:
-        raise ConfigError("`model.weights` is missing (e.g. yolo26n.pt or a model .yaml).")
+        raise ConfigError("`model.weights` is missing (e.g. yolov8m.pt or a model .yaml).")
     
     cfg["model"].setdefault("imgsz", 640)
 
