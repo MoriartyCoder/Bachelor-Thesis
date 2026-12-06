@@ -10,5 +10,8 @@ data/*
 output/*
 weights/*
 
+configs/test_set.csv
+CLAUDE.md
+
 papers
 latex
