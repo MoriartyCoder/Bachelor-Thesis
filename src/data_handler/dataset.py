@@ -1,152 +1,87 @@
+from collections.abc import Iterable
+from pathlib import Path
+
+import albumentations as A
+import cv2
+import numpy as np
 import torch
 from torch.utils.data import Dataset
-from pathlib import Path
-import albumentations as A
 
+from augmentations.uint8 import RAMP, to_uint8
+from config import DatasetName
+from data_handler.sources import load_dataset_split
 
+class AugmentationError(Exception):
+    """Something went wrong while augmentation."""
 
-transform = A.Compose(
-    [
-        A.HorizontalFlip(p=0.5),
-        A.VerticalFlip(p=0.5),
-        A.Rotate(limit=(-30, 30), p=0.5),
-        A.RandomBrightnessContrast(p=0.2),
-        A.Normalize()
-    ]
-)
 
 class AntiUAVDataset(Dataset):
+    """Frames of one split of one or several datasets (for the notebooks, not for training).
 
-    def __init__(self, dataset_root_dir):
-        self.dataset_root_dir = Path(dataset_root_dir)
-        pass
+    Uses the same loader as training (FrameRecords), so labels are read identically.
+        AntiUAVDataset(DatasetName.ANTI_UAV_410)                  # one dataset
+        AntiUAVDataset([DatasetName.ANTI_UAV_410,
+                        DatasetName.CST_ANTI_UAV], split="val")   # both, concatenated in this order
+    Returns (image tensor [1,H,W] in [0,1], target dict, original grayscale image).
+    """
 
-    def __len__():
-        pass
+    def __init__(self, datasets: DatasetName | Iterable[DatasetName], split: str = "train",
+                 transform=None, debug=False):
+        self.datasets = [datasets] if isinstance(datasets, DatasetName) else list(datasets)
+        self.split = split
+        self.debug = debug
+        self.samples = [r for ds in self.datasets for r in load_dataset_split(ds, split)]
+        self.transform = transform
+        if debug:
+            self.reverse_path = {r.img_path: i for i, r in enumerate(self.samples)}
+
+    def __len__(self) -> int:
+        return len(self.samples)
+
+    def get_index_by_path(self, target_path: Path | str) -> int | None:
+        """Index of an image by its absolute path (only with debug=True)."""
+        return self.reverse_path.get(str(target_path), None)
 
     def __getitem__(self, idx):
-        pass
+        sample       = self.samples[idx]
+        boxes        = [list(sample.bbox)] if sample.bbox is not None else []
+        class_labels = [0] if boxes else []
 
+        # Bild laden (Infrarot als Grayscale)
+        img = cv2.imread(sample.img_path, cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            raise FileNotFoundError(f"Konnte Bild nicht laden: {sample.img_path}")
 
+        augmented = {}
+        img_augmented = img
+        if self.transform:
+            try:
+                augmented = self.transform(image=img, bboxes=boxes, class_labels=class_labels)
+            except Exception as e:
+                # Falls z.B. eine Box durch Augmentierung aus dem Bild fliegt
+                raise AugmentationError(f"{sample.img_path} couldn't be augmentated!") from e
+            img_augmented = augmented["image"]
+            boxes = augmented["bboxes"]
 
-# Copyright (c) Meta Platforms, Inc. and affiliates.
-#
-# This source code is licensed under the Apache License, Version 2.0
-# found in the LICENSE file in the root directory of this source tree.
+        img_tensor = torch.tensor(img_augmented, dtype=torch.float32).unsqueeze(0) / 255.0
 
-import logging
+        target = {
+            "boxes": torch.tensor(np.asarray(boxes, dtype=np.float32).reshape(-1, 4)),
+            "labels": torch.tensor(class_labels, dtype=torch.int64),
+            "img_path": Path(sample.img_path),
+            "dataset": sample.dataset,
+            "seq": sample.seq,
+            "frame_idx": sample.frame_idx,
+        }
 
-from torchvision import transforms
+        if "applied_transforms" in augmented:
+            target["applied_transforms"] = augmented["applied_transforms"]
 
-from .transforms import (
-    GaussianBlur,
-    make_normalize_transform,
-)
+        if self.debug:
+            debug_img = cv2.cvtColor(img_augmented, cv2.COLOR_GRAY2RGB)
+            for bbox in boxes:
+                x0, y0, x1, y1 = int(bbox[0]), int(bbox[1]), int(bbox[0] + bbox[2]), int(bbox[1] + bbox[3])
+                debug_img = cv2.rectangle(debug_img, (x0, y0), (x1, y1), color=(255, 0, 0))
+            target["debug"] = debug_img
 
-
-logger = logging.getLogger("dinov2")
-
-
-class DataAugmentationDINO(object):
-    def __init__(
-        self,
-        global_crops_scale,
-        local_crops_scale,
-        local_crops_number,
-        global_crops_size=224,
-        local_crops_size=96,
-    ):
-        self.global_crops_scale = global_crops_scale
-        self.local_crops_scale = local_crops_scale
-        self.local_crops_number = local_crops_number
-        self.global_crops_size = global_crops_size
-        self.local_crops_size = local_crops_size
-
-        logger.info("###################################")
-        logger.info("Using data augmentation parameters:")
-        logger.info(f"global_crops_scale: {global_crops_scale}")
-        logger.info(f"local_crops_scale: {local_crops_scale}")
-        logger.info(f"local_crops_number: {local_crops_number}")
-        logger.info(f"global_crops_size: {global_crops_size}")
-        logger.info(f"local_crops_size: {local_crops_size}")
-        logger.info("###################################")
-
-        # random resized crop and flip
-        self.geometric_augmentation_global = transforms.Compose(
-            [
-                transforms.RandomResizedCrop(
-                    global_crops_size, scale=global_crops_scale, interpolation=transforms.InterpolationMode.BICUBIC
-                ),
-                transforms.RandomHorizontalFlip(p=0.5),
-            ]
-        )
-
-        self.geometric_augmentation_local = transforms.Compose(
-            [
-                transforms.RandomResizedCrop(
-                    local_crops_size, scale=local_crops_scale, interpolation=transforms.InterpolationMode.BICUBIC
-                ),
-                transforms.RandomHorizontalFlip(p=0.5),
-            ]
-        )
-
-        # color distorsions / blurring
-        color_jittering = transforms.Compose(
-            [
-                transforms.RandomApply(
-                    [transforms.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.2, hue=0.1)],
-                    p=0.8,
-                ),
-                transforms.RandomGrayscale(p=0.2),
-            ]
-        )
-
-        global_transfo1_extra = GaussianBlur(p=1.0)
-
-        global_transfo2_extra = transforms.Compose(
-            [
-                GaussianBlur(p=0.1),
-                transforms.RandomSolarize(threshold=128, p=0.2),
-            ]
-        )
-
-        local_transfo_extra = GaussianBlur(p=0.5)
-
-        # normalization
-        self.normalize = transforms.Compose(
-            [
-                transforms.ToTensor(),
-                make_normalize_transform(),
-            ]
-        )
-
-        self.global_transfo1 = transforms.Compose([color_jittering, global_transfo1_extra, self.normalize])
-        self.global_transfo2 = transforms.Compose([color_jittering, global_transfo2_extra, self.normalize])
-        self.local_transfo = transforms.Compose([color_jittering, local_transfo_extra, self.normalize])
-
-    def __call__(self, image):
-        output = {}
-
-        # global crops:
-        im1_base = self.geometric_augmentation_global(image)
-        global_crop_1 = self.global_transfo1(im1_base)
-
-        im2_base = self.geometric_augmentation_global(image)
-        global_crop_2 = self.global_transfo2(im2_base)
-
-        output["global_crops"] = [global_crop_1, global_crop_2]
-
-        # global crops for teacher:
-        output["global_crops_teacher"] = [global_crop_1, global_crop_2]
-
-        # local crops:
-        local_crops = [
-            self.local_transfo(self.geometric_augmentation_local(image)) for _ in range(self.local_crops_number)
-        ]
-        output["local_crops"] = local_crops
-        output["offsets"] = ()
-
-        return output
-
-    def augment(self, image):
-        return self.__call__(image)
+        return img_tensor, target, img
