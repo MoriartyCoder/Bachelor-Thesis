@@ -57,8 +57,10 @@ def stride_fraction(records: list[FrameRecord], rng: np.random.Generator,
 
     strided = [r for group in _by_sequence(records).values() for r in group if r.frame_idx % stride == 0]
     logger.debug(f"stride_fraction: stride {stride} -> {len(strided)}/{len(records)} frames")
+    
     if fraction >= 1.0:
         return strided
+    
     k = max(1, round(len(strided) * fraction))
     idx = np.sort(rng.choice(len(strided), size=k, replace=False))
     logger.debug(f"stride_fraction: fraction {fraction} -> {k} frames")
@@ -70,5 +72,6 @@ def apply_sampler(records: list[FrameRecord], sampling_cfg: dict, seed: int) -> 
     method = params.pop("method")
     if method not in SAMPLERS:
         raise KeyError(f"Unknown sampling method '{method}'. Available: {sorted(SAMPLERS)}")
+    
     logger.debug(f"Sampler '{method}' with {params}, seed {seed}")
     return SAMPLERS[method](records, np.random.default_rng(seed), **params)

@@ -204,6 +204,7 @@ def _run(cfg: dict, cfg_path: Path, run_dir: Path, output_root: Path, timestamp:
     with step("Loading + sampling data"):
         for split in ("train", "val"):
             split_records[split] = collect_split(cfg, split)
+            
         if run_cfg["test_after_training"]:
             split_records["test"], sha = load_test_set(cfg, run_cfg["test_set"])
             test_set = {"file": str(run_cfg["test_set"]), "sha256": sha, "frames": len(split_records["test"])}

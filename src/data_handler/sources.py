@@ -121,8 +121,10 @@ def freeze_test_set(cfg: dict, path: Path) -> Path:
     if path.exists():
         raise FileExistsError(f"{path} exists. The test set must stay fixed; delete the file by hand only if you "
                               "really want a new one (results of earlier runs are then no longer comparable).")
+    
     if "test" not in cfg["sampling"]:
         raise NoDataError("`sampling.test` is missing in the config; it defines the frames of the frozen test set.")
+    
     records = collect_split(cfg, "test")
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
