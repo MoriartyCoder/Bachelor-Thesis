@@ -252,19 +252,84 @@ IR_EFFECTS: dict[str, Callable[..., np.ndarray]] = {
 # `default:` section (registered in augmentations/default.py).
 
 
+def _is_number(value) -> bool:
+    """True for int/float values, False for bool (a switch, not a strength) and everything else."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 class IRTransform(A.ImageOnlyTransform):
-    """Wraps one IR effect as a pixel-only Albumentations transform (boxes are unchanged)."""
+    """Wraps one IR effect as a pixel-only Albumentations transform (boxes are unchanged).
+
+    Every effect parameter in the config is one of:
+      * a single value (number or text)   -> fixed, used for every image;
+      * a list of exactly two numbers      -> range [min, max], a new value per image, drawn uniformly;
+      * a list of texts                    -> choice, one of them per image, all equally likely.
+    The values are drawn from the global NumPy RNG, like the effects' own noise (seeded per DataLoader worker
+    by Ultralytics, and per frame by EvalAlbuStep in the robustness tests). The effect function itself always
+    gets single values, so it can also be called directly (e.g. with the sliders of notebooks/04_parameter.ipynb).
+    """
 
     def __init__(self, effect: str, fn_kwargs: dict | None = None, p: float = 0.5):
         super().__init__(p=p)
         if effect not in IR_EFFECTS:
             raise KeyError(f"Unknown IR effect '{effect}'. Available: {sorted(IR_EFFECTS)}")
-        self.effect = effect
-        self.fn_kwargs = dict(fn_kwargs or {})
+
+        self.effect = effect  # name of the effect in IR_EFFECTS
+        self.fn_kwargs = dict(fn_kwargs or {})  # parameters as written in the config (fixed values, ranges, choices)
         check_kwargs(IR_EFFECTS[effect], self.fn_kwargs, f"IR effect '{effect}'")
 
+        # Sort every parameter into fixed value, range or choice
+        self.fixed_parameters: dict = {}  # name -> value used for every image
+        self.parameter_ranges: dict[str, tuple[float, float]] = {}  # name -> (min, max), drawn uniformly per image
+        self.parameter_choices: dict[str, list[str]] = {}  # name -> options, one drawn per image
+        for name, value in self.fn_kwargs.items():
+            if not isinstance(value, (list, tuple)):
+                self.fixed_parameters[name] = value
+                continue
+
+            if len(value) == 2 and all(_is_number(v) for v in value):
+                lower, upper = float(value[0]), float(value[1])
+                if lower > upper:
+                    raise ValueError(f"IR effect '{effect}': range {name}: [{value[0]}, {value[1]}] has min > max.")
+
+                self.parameter_ranges[name] = (lower, upper)
+                continue
+
+            if len(value) >= 1 and all(isinstance(v, str) for v in value):
+                self.parameter_choices[name] = list(value)
+                continue
+
+            raise ValueError(f"IR effect '{effect}': parameter {name}: {value!r} is neither a single value, "
+                             "a range [min, max] of two numbers nor a list of texts to choose from.")
+
+        # Run the effect once with all lower bounds (and the first options) and once with all upper bounds
+        # (and the last options), so that invalid limits stop the run now and not inside a DataLoader worker
+        if self.parameter_ranges or self.parameter_choices:
+            test_image = np.full((16, 16), 128, dtype=np.uint8)
+            for bound, option in ((0, 0), (1, -1)):
+                limit_parameters = {**self.fixed_parameters,
+                                    **{name: limits[bound] for name, limits in self.parameter_ranges.items()},
+                                    **{name: options[option] for name, options in self.parameter_choices.items()}}
+                try:
+                    IR_EFFECTS[effect](test_image, **limit_parameters)
+                except (ValueError, TypeError) as error:
+                    raise ValueError(f"IR effect '{effect}' fails with {limit_parameters}: {error}") from error
+
+    def sample_parameters(self) -> dict:
+        """The parameters for one image: fixed values as they are, one value drawn per range and choice."""
+        parameters = dict(self.fixed_parameters)
+        # Draw in the order of the config, so the same seed always gives the same values
+        for name in self.fn_kwargs:
+            if name in self.parameter_ranges:
+                lower, upper = self.parameter_ranges[name]
+                parameters[name] = np.random.uniform(lower, upper)
+            elif name in self.parameter_choices:
+                options = self.parameter_choices[name]
+                parameters[name] = options[np.random.randint(len(options))]
+        return parameters
+
     def apply(self, img: np.ndarray, **_) -> np.ndarray:
-        return IR_EFFECTS[self.effect](img, **self.fn_kwargs)
+        return IR_EFFECTS[self.effect](img, **self.sample_parameters())
 
     def get_transform_init_args_names(self):
         return ("effect", "fn_kwargs")

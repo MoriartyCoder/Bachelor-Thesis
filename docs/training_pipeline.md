@@ -244,7 +244,9 @@ the Albumentations ones.
 | `zoom_out` | `max_ratio`, `fill` | SSD zoom-out (Liu et al. 2016): the frame is placed at a random spot on a canvas up to `max_ratio`× its side (filled with the mean grey value) and resized back, so every target shrinks by 1/r. More tiny targets; too high makes small drones vanish (SSD: 4, template: 2). |
 | `occlusion` | `num_holes_range`, `hole_height_range`, `hole_width_range`, `fill` | object-aware Random Erasing (Zhong et al. 2020) via `ConstrainedCoarseDropout`: holes inside every box, sized relative to the box. Larger holes = harder occlusion; a box with less than `bbox.min_visibility` visible is dropped. |
 
-**ir**: IR camera effects in physical order:
+**ir**: IR camera effects in physical order. Every parameter is a single value (fixed), a range `[min, max]`
+(drawn uniformly per image by `IRTransform`) or a list of texts (one chosen per image, e.g. `mode: [column, row]`).
+Both limits are checked when the pipeline is built.
 
 | name | params | influence |
 |---|---|---|
