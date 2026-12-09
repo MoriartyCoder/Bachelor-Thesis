@@ -127,6 +127,14 @@ single entry on/off. Mutually exclusive augmentations go into a group:
       - {name: motion_blur,  p: 1.0, params: {sigma_0: 2.0, rho: 0.15, theta: 0.0}}
 ```
 
+Every parameter of an `ir` effect is a single value (fixed), a range `[min, max]` (a new value per
+image, drawn uniformly) or a list of texts (one chosen per image, e.g. `mode: [column, row]`):
+
+```yaml
+- {name: netd,        p: 0.3, params: {sigma: [0.005, 0.03]}}
+- {name: motion_blur, p: 0.2, params: {sigma_0: [1.0, 3.0], rho: 0.15, theta: [0.0, 3.1416]}}
+```
+
 All augmentations work on grayscale uint8 HxW frames (also when called directly in a notebook,
 e.g. on a `cv2.imread(path, cv2.IMREAD_GRAYSCALE)` frame) and return uint8; the model gets 1 channel.
 `ACB` pastes augmented copies of training targets with their own boxes; its parameters are

@@ -13,7 +13,8 @@
 # A test: `name` + one or more of the sections default / ir / edge_cases, with the same entries and
 # one_of groups as the `augmentation:` section of a run config (sections run in the order
 # default -> edge_cases -> ir). `sota` (copy-paste) is not allowed. Use p: 1.0 so every frame is corrupted.
-# Severity levels = separate tests (netd_s1, netd_s2, ...).
+# Severity levels = separate tests (netd_s1, netd_s2, ...). Give IR parameters as single values here:
+# ranges [min, max] are allowed (as in training) but blur a severity level.
 #
 # Note: a test whose effect (and level) is also in the training pipeline measures in-distribution
 # robustness, not robustness to unseen conditions.

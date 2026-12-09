@@ -171,7 +171,11 @@ train:
 #              randomly (fill: random). A box with less than bbox.min_visibility visible is dropped.
 #
 # IR effects (src/augmentations/ir.py), listed in the physical chain
-# optics/motion -> sensor pattern -> temporal noise -> defect pixels:
+# optics/motion -> sensor pattern -> temporal noise -> defect pixels.
+# Every parameter is either a single value (fixed: the same for every image), a range [min, max] (a new
+# value per image, drawn uniformly) or a list of texts (one chosen per image, equally likely), e.g.
+#   {name: netd, p: 0.3, params: {sigma: [0.005, 0.03]}}   or   fpn: {..., mode: [column, row]}
+# Both limits of every range are checked before training.
 #   optical_blur / motion_blur: anisotropic Gaussian PSF (blurring_with_psf: sigma_0, rho = sigma_1/sigma_0,
 #                               theta in radians); optical: rho ~ 1, motion: rho < 1 (stretched along theta).
 #                               The PSF is centred, so the image does not shift and the boxes stay exact.
